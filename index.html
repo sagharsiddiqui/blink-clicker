@@ -44,7 +44,7 @@
 <body>
 <header>
   <h1>Blink Clicker</h1>
-  <span class="badge">Online test v7 — proper blink gap</span>
+  <span class="badge">Online test v8 — professional</span>
   <span id="camIndicator"><span id="camDot"></span> Camera ON</span>
 </header>
 
@@ -91,6 +91,7 @@
     <div class="stat"><span>Deliberate blink count</span><b id="blinkCount">0</b></div>
     <div class="stat"><span>Last blink duration</span><b id="blinkDuration">—</b></div>
     <div class="stat"><span>Presentation mode</span><b id="modeStat">Off</b></div>
+    <div class="stat"><span>Blink score / EAR</span><b id="debugStat">—</b></div>
     <div class="stat"><span>Detection FPS</span><b id="fpsStat">—</b></div>
     <div class="stat"><span>Last action</span><b id="lastAction">—</b></div>
   </aside>
@@ -177,15 +178,15 @@ function onBlinkEnd(durationMs, now) {
 }
 
 let baselineScore = null, baselineEar = null, calibSamples = [], calibEar = [], calibUntil = 0;
+let smoothIndex = 0, peakIndex = 0, lastBlinkEndAt = 0;
 function earOf(lm, idx) {
   const d = (a, b) => Math.hypot(lm[a].x - lm[b].x, lm[a].y - lm[b].y);
   return (d(idx[1], idx[5]) + d(idx[2], idx[4])) / (2 * d(idx[0], idx[3]) + 1e-6);
 }
 function processScore(score, ear, now) {
-  // 3-second eyes-open calibration sets personal baselines.
   if (calibUntil && now < calibUntil) {
     calibSamples.push(score); if (ear) calibEar.push(ear);
-    statusEl.textContent = "Calibrating… keep eyes open and look at camera (" + Math.max(0, Math.ceil((calibUntil - now) / 1000)) + "s)";
+    statusEl.textContent = "Calibrating… keep eyes open, look at camera, good front light (" + Math.max(0, Math.ceil((calibUntil - now) / 1000)) + "s)";
     return;
   }
   if (calibUntil && baselineScore === null) {
@@ -193,38 +194,45 @@ function processScore(score, ear, now) {
     baselineScore = sorted.length ? sorted[Math.floor(sorted.length * 0.8)] : 0.1;
     const es = [...calibEar].sort((a, b) => a - b);
     baselineEar = es.length ? es[Math.floor(es.length * 0.8)] : 0.3;
-    statusEl.textContent = "Calibrated. Long blink (about 1 second) to START, then every small blink goes NEXT instantly.";
+    statusEl.textContent = "Calibrated for your eyes. Long blink (1 second) to START. One blink NEXT, two blinks PREVIOUS.";
   }
+  // Fusion: blendshape score + EAR closure, whichever is stronger.
+  const scoreIndex = Math.max(0, Math.min(1, (score - (baselineScore || 0)) / 0.45));
+  const earIndex = (ear !== null && baselineEar)
+    ? Math.max(0, Math.min(1, (baselineEar - ear) / (baselineEar * 0.55))) : 0;
+  const rawIndex = Math.max(scoreIndex, earIndex);
+  smoothIndex = smoothIndex * 0.35 + rawIndex * 0.65;
+  const index = Math.max(rawIndex, smoothIndex);
+  $("meter").style.width = Math.min(100, Math.round(index * 100)) + "%";
+  $("debugStat").textContent = score.toFixed(2) + " / " + (ear ? ear.toFixed(2) : "—");
   const slider = Number($("sens").value);
-  const closedThreshold = Math.min(slider, (baselineScore || 0.1) + 0.18);
-  const openThreshold = Math.max(0.05, closedThreshold - 0.05);
-  const earClosed = ear !== null && baselineEar && ear < baselineEar * 0.68;
-  const earOpen = ear === null || !baselineEar || ear > baselineEar * 0.74;
-  $("meter").style.width = Math.min(100, Math.round(score * 100)) + "%";
-  if (!eyesClosed && (score >= closedThreshold || earClosed)) {
-    eyesClosed = true; closedAt = now;
+  const closedThreshold = Math.min(0.55, Math.max(0.30, slider + 0.20));
+  const openThreshold = closedThreshold - 0.22;
+  if (!eyesClosed && index >= closedThreshold && now - lastBlinkEndAt > 220) {
+    eyesClosed = true; closedAt = now; peakIndex = index;
     $("blinkNow").textContent = "Yes";
     blinkCount++;
     $("blinkCount").textContent = String(blinkCount);
     document.body.classList.add("blinkFlash");
     setTimeout(() => document.body.classList.remove("blinkFlash"), 180);
-    // No decision yet: wait for reopen, then for a possible second blink.
-  } else if (eyesClosed && (score <= openThreshold || earOpen)) {
-    eyesClosed = false;
-    $("blinkNow").textContent = "No";
-    const duration = now - closedAt;
-    if (duration >= 1000) {
-      if (pendingSingleTimer) { clearTimeout(pendingSingleTimer); pendingSingleTimer = null; }
-      onBlinkEnd(duration, now);
-    } else if (presentationMode) {
-      onShortBlink(now);
-    } else {
-      setAction("Blink seen — long blink (1 second) to START");
-      $("blinkDuration").textContent = Math.round(duration) + " ms";
+  } else if (eyesClosed) {
+    peakIndex = Math.max(peakIndex, index);
+    if (index <= openThreshold) {
+      eyesClosed = false; lastBlinkEndAt = now;
+      $("blinkNow").textContent = "No";
+      const duration = now - closedAt;
+      $("blinkDuration").textContent = Math.round(duration) + " ms, peak " + peakIndex.toFixed(2);
+      if (duration >= 1000 && duration <= 3000) {
+        if (pendingSingleTimer) { clearTimeout(pendingSingleTimer); pendingSingleTimer = null; }
+        onBlinkEnd(duration, now);
+      } else if (duration < 1000 && presentationMode) {
+        onShortBlink(now);
+      } else if (duration < 1000) {
+        setAction("Blink seen — long blink (1 second) to START");
+      }
     }
   }
 }
-let pendingLongUndo = false;
 
 async function createLandmarker() {
   const vision = await FilesetResolver.forVisionTasks(
@@ -292,7 +300,7 @@ function loop() {
 }
 
 async function openCamera(deviceId) {
-  const videoConstraints = { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } };
+  const videoConstraints = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
   if (deviceId) videoConstraints.deviceId = { exact: deviceId };
   else videoConstraints.facingMode = "user";
   return navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
