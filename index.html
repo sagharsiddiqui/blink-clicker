@@ -44,7 +44,7 @@
 <body>
 <header>
   <h1>Blink Clicker</h1>
-  <span class="badge">Online test v9 — fast EAR</span>
+  <span class="badge">Online test v10 — CPU delegate</span>
   <span id="camIndicator"><span id="camDot"></span> Camera ON</span>
 </header>
 
@@ -115,7 +115,7 @@ let stream = null, landmarker = null, running = false, rafId = null, lastVideoTi
 let eyesClosed = false, closedAt = 0, blinkCount = 0;
 let pendingSingleTimer = null, lastShortBlinkAt = 0;
 const detectCanvas = document.createElement("canvas");
-detectCanvas.width = 256; detectCanvas.height = 256;
+detectCanvas.width = 192; detectCanvas.height = 192;
 const detectCtx = detectCanvas.getContext("2d", { willReadFrequently: true });
 let fpsFrames = 0, fpsAt = performance.now();
 
@@ -251,9 +251,9 @@ async function createLandmarker() {
     outputFaceBlendshapes: false
   });
   try {
-    return await FaceLandmarker.createFromOptions(vision, options("GPU"));
-  } catch (e) {
     return await FaceLandmarker.createFromOptions(vision, options("CPU"));
+  } catch (e) {
+    return await FaceLandmarker.createFromOptions(vision, options("GPU"));
   }
 }
 
@@ -264,7 +264,7 @@ function loop() {
     try {
       const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
       const side = Math.min(vw, vh);
-      detectCtx.drawImage(video, (vw - side) / 2, (vh - side) / 2, side, side, 0, 0, 256, 256);
+      detectCtx.drawImage(video, (vw - side) / 2, (vh - side) / 2, side, side, 0, 0, 192, 192);
       const result = landmarker.detectForVideo(detectCanvas, performance.now());
       const shapes = result.faceBlendshapes && result.faceBlendshapes[0]
         ? result.faceBlendshapes[0].categories : null;
