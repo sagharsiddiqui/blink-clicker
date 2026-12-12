@@ -44,7 +44,7 @@
 <body>
 <header>
   <h1>Blink Clicker</h1>
-  <span class="badge">Online test v8 — professional</span>
+  <span class="badge">Online test v9 — fast EAR</span>
   <span id="camIndicator"><span id="camDot"></span> Camera ON</span>
 </header>
 
@@ -115,7 +115,7 @@ let stream = null, landmarker = null, running = false, rafId = null, lastVideoTi
 let eyesClosed = false, closedAt = 0, blinkCount = 0;
 let pendingSingleTimer = null, lastShortBlinkAt = 0;
 const detectCanvas = document.createElement("canvas");
-detectCanvas.width = 320; detectCanvas.height = 240;
+detectCanvas.width = 256; detectCanvas.height = 256;
 const detectCtx = detectCanvas.getContext("2d", { willReadFrequently: true });
 let fpsFrames = 0, fpsAt = performance.now();
 
@@ -200,7 +200,7 @@ function processScore(score, ear, now) {
   const scoreIndex = Math.max(0, Math.min(1, (score - (baselineScore || 0)) / 0.45));
   const earIndex = (ear !== null && baselineEar)
     ? Math.max(0, Math.min(1, (baselineEar - ear) / (baselineEar * 0.55))) : 0;
-  const rawIndex = Math.max(scoreIndex, earIndex);
+  const rawIndex = earIndex;
   smoothIndex = smoothIndex * 0.35 + rawIndex * 0.65;
   const index = Math.max(rawIndex, smoothIndex);
   $("meter").style.width = Math.min(100, Math.round(index * 100)) + "%";
@@ -248,7 +248,7 @@ async function createLandmarker() {
     minFaceDetectionConfidence: 0.3,
     minFacePresenceConfidence: 0.3,
     minTrackingConfidence: 0.3,
-    outputFaceBlendshapes: true
+    outputFaceBlendshapes: false
   });
   try {
     return await FaceLandmarker.createFromOptions(vision, options("GPU"));
@@ -262,7 +262,10 @@ function loop() {
   const step = () => {
     if (!running) return;
     try {
-      const result = landmarker.detectForVideo(video, performance.now());
+      const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
+      const side = Math.min(vw, vh);
+      detectCtx.drawImage(video, (vw - side) / 2, (vh - side) / 2, side, side, 0, 0, 256, 256);
+      const result = landmarker.detectForVideo(detectCanvas, performance.now());
       const shapes = result.faceBlendshapes && result.faceBlendshapes[0]
         ? result.faceBlendshapes[0].categories : null;
       const lm = result.faceLandmarks && result.faceLandmarks[0] ? result.faceLandmarks[0] : null;
@@ -300,7 +303,7 @@ function loop() {
 }
 
 async function openCamera(deviceId) {
-  const videoConstraints = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
+  const videoConstraints = { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } };
   if (deviceId) videoConstraints.deviceId = { exact: deviceId };
   else videoConstraints.facingMode = "user";
   return navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
