@@ -44,7 +44,7 @@
 <body>
 <header>
   <h1>Blink Clicker</h1>
-  <span class="badge">Online test v11 — light model</span>
+  <span class="badge">Online test v12 — sensitive EAR</span>
   <span id="camIndicator"><span id="camDot"></span> Camera ON</span>
 </header>
 
@@ -199,14 +199,14 @@ function processScore(score, ear, now) {
   // Fusion: blendshape score + EAR closure, whichever is stronger.
   const scoreIndex = Math.max(0, Math.min(1, (score - (baselineScore || 0)) / 0.45));
   const earIndex = (ear !== null && baselineEar)
-    ? Math.max(0, Math.min(1, (baselineEar - ear) / (baselineEar * 0.55))) : 0;
+    ? Math.max(0, Math.min(1, (baselineEar - ear) / (baselineEar * 0.38))) : 0;
   const rawIndex = earIndex;
   smoothIndex = smoothIndex * 0.35 + rawIndex * 0.65;
   const index = Math.max(rawIndex, smoothIndex);
   $("meter").style.width = Math.min(100, Math.round(index * 100)) + "%";
   $("debugStat").textContent = score.toFixed(2) + " / " + (ear ? ear.toFixed(2) : "—");
   const slider = Number($("sens").value);
-  const closedThreshold = Math.min(0.55, Math.max(0.30, slider + 0.20));
+  const closedThreshold = Math.min(0.45, Math.max(0.22, slider + 0.10));
   const openThreshold = closedThreshold - 0.22;
   if (!eyesClosed && index >= closedThreshold && now - lastBlinkEndAt > 220) {
     eyesClosed = true; closedAt = now; peakIndex = index;
@@ -247,7 +247,7 @@ function loop() {
     if (!running) return;
     try {
       const det = await faceapi
-        .detectSingleFace(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.4 }))
+        .detectSingleFace(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.3 }))
         .withFaceLandmarks(true);
       if (det) {
         $("faceStat").textContent = "Yes";
