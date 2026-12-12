@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Blink Clicker — Online Test</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: #0f1220; color: #eef0ff; min-height: 100vh; }
+  header { display: flex; align-items: center; gap: 12px; padding: 14px 18px; flex-wrap: wrap; }
+  h1 { font-size: 22px; }
+  .badge { background: #2a2f52; border: 1px solid #4a5085; padding: 4px 10px; border-radius: 999px; font-size: 12px; }
+  #camIndicator { display: none; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; }
+  #camDot { width: 11px; height: 11px; border-radius: 50%; background: #ff3b30; box-shadow: 0 0 8px #ff3b30; }
+  main { display: grid; grid-template-columns: 1fr 340px; gap: 16px; padding: 0 18px 18px; }
+  @media (max-width: 820px) { main { grid-template-columns: 1fr; } }
+  .card { background: #171b33; border: 1px solid #2c3260; border-radius: 16px; padding: 18px; }
+  #slideBox { min-height: 320px; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; gap: 14px; }
+  #slideTitle { font-size: clamp(28px, 5vw, 46px); }
+  #slideBody { font-size: clamp(16px, 2.4vw, 21px); color: #c6cbf5; max-width: 620px; line-height: 1.5; }
+  #slideCount { color: #8f96c9; font-size: 14px; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+  button { background: #3b44c8; color: #fff; border: 0; border-radius: 10px; padding: 11px 18px; font-size: 15px; font-weight: 600; cursor: pointer; }
+  button:hover { background: #4a54dd; }
+  button:disabled { background: #333a6e; color: #9aa1cf; cursor: not-allowed; }
+  button.ghost { background: #232850; }
+  video { width: 100%; border-radius: 12px; background: #000; transform: scaleX(-1); aspect-ratio: 4/3; object-fit: cover; }
+  .stat { display: flex; justify-content: space-between; padding: 7px 0; border-bottom: 1px solid #262c55; font-size: 14px; }
+  .stat b { color: #fff; }
+  #status { font-size: 14px; line-height: 1.5; color: #c6cbf5; margin-top: 10px; }
+  #meterWrap { height: 12px; background: #232850; border-radius: 999px; overflow: hidden; margin-top: 6px; }
+  #meter { height: 100%; width: 0%; background: linear-gradient(90deg, #35d07f, #ffd60a, #ff453a); transition: width 60ms linear; }
+  label { font-size: 13px; color: #c6cbf5; display: block; margin-top: 12px; }
+  input[type="range"] { width: 100%; }
+  select { width: 100%; margin-top: 6px; padding: 10px; border-radius: 10px; border: 1px solid #2c3260; background: #12162c; color: #eef0ff; font-size: 14px; }
+  .consent { font-size: 13px; line-height: 1.55; color: #c6cbf5; background: #12162c; border: 1px solid #2c3260; border-radius: 12px; padding: 12px; margin-top: 12px; }
+  .consent label { display: flex; gap: 9px; align-items: flex-start; margin-top: 9px; cursor: pointer; }
+  .consent input { margin-top: 3px; width: 17px; height: 17px; }
+  #lastAction { font-weight: 700; color: #ffd60a; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Blink Clicker</h1>
+  <span class="badge">Online test v3 — fast</span>
+  <span id="camIndicator"><span id="camDot"></span> Camera ON</span>
+</header>
+
+<main>
+  <section class="card">
+    <div id="slideBox">
+      <div id="slideCount">Slide 1 / 5</div>
+      <div id="slideTitle">Blink Clicker</div>
+      <p id="slideBody">Control slides with your eyes. Single blink: next slide. Double blink: previous slide. Long blink (about 1 second): start or stop presentation mode.</p>
+    </div>
+    <div class="row">
+      <button id="prevBtn" class="ghost">&#8592; Previous</button>
+      <button id="nextBtn" class="ghost">Next &#8594;</button>
+    </div>
+    <p id="status">Tick the consent box, then press Start camera. Good front light helps a lot.</p>
+  </section>
+
+  <aside class="card">
+    <video id="video" autoplay playsinline muted></video>
+
+    <div class="consent">
+      <strong>Consent and data handling</strong><br>
+      Your camera video is processed only on this device, in this browser tab. Nothing is uploaded, recorded, or sent anywhere. Press Stop to release the camera at any time.
+      <label><input type="checkbox" id="consentBox"> <span>I understand and consent to camera use for blink detection on this device.</span></label>
+    </div>
+
+    <label>Camera (DroidCam preferred on Sid's laptop)</label>
+    <select id="cameraSelect"><option value="">Default camera</option></select>
+
+    <div class="row">
+      <button id="startBtn" disabled>Start camera</button>
+      <button id="stopBtn" class="ghost" disabled>Stop</button>
+    </div>
+
+    <label>Eye-closed score</label>
+    <div id="meterWrap"><div id="meter"></div></div>
+
+    <label>Blink sensitivity: <b id="sensVal">0.30</b> (lower = easier to trigger)</label>
+    <input type="range" id="sens" min="0.15" max="0.70" step="0.01" value="0.30">
+
+    <div class="stat"><span>Face found</span><b id="faceStat">No</b></div>
+    <div class="stat"><span>Blinking now</span><b id="blinkNow">No</b></div>
+    <div class="stat"><span>Deliberate blink count</span><b id="blinkCount">0</b></div>
+    <div class="stat"><span>Last blink duration</span><b id="blinkDuration">—</b></div>
+    <div class="stat"><span>Presentation mode</span><b id="modeStat">Off</b></div>
+    <div class="stat"><span>Detection FPS</span><b id="fpsStat">—</b></div>
+    <div class="stat"><span>Last action</span><b id="lastAction">—</b></div>
+  </aside>
+</main>
+
+<script type="module">
+import { FaceLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+
+const slides = [
+  ["Blink Clicker", "Control slides with your eyes. Single blink: next slide. Double blink: previous slide. Long blink (about 1 second): start or stop presentation mode."],
+  ["The problem", "Presenters, readers and people with limited hand mobility cannot always reach a keyboard or clicker. Hands-free control should be simple and private."],
+  ["How it works", "The camera watches your eyes on this device only. A deliberate blink becomes a command: next, previous, or start and stop."],
+  ["Privacy first", "No video leaves this device. Nothing is recorded or uploaded. A clear camera indicator and a Stop button are always visible."],
+  ["Thank you", "Blink Clicker — hands-free slide and reader control, built for accessibility."]
+];
+
+const $ = (id) => document.getElementById(id);
+const video = $("video"), statusEl = $("status");
+let slide = 0, presentationMode = false;
+let stream = null, landmarker = null, running = false, rafId = null, lastVideoTime = -1;
+let eyesClosed = false, closedAt = 0, blinkCount = 0;
+let pendingSingleTimer = null, lastShortBlinkAt = 0;
+const detectCanvas = document.createElement("canvas");
+detectCanvas.width = 256; detectCanvas.height = 192;
+const detectCtx = detectCanvas.getContext("2d", { willReadFrequently: true });
+let fpsFrames = 0, fpsAt = performance.now();
+
+function showSlide() {
+  $("slideTitle").textContent = slides[slide][0];
+  $("slideBody").textContent = slides[slide][1];
+  $("slideCount").textContent = "Slide " + (slide + 1) + " / " + slides.length;
+}
+function setAction(text) { $("lastAction").textContent = text; }
+function nextSlide(source) {
+  if (slide < slides.length - 1) slide++;
+  showSlide(); setAction("Next slide (" + source + ")");
+}
+function prevSlide(source) {
+  if (slide > 0) slide--;
+  showSlide(); setAction("Previous slide (" + source + ")");
+}
+$("nextBtn").addEventListener("click", () => nextSlide("button"));
+$("prevBtn").addEventListener("click", () => prevSlide("button"));
+document.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowRight") nextSlide("keyboard");
+  if (e.key === "ArrowLeft") prevSlide("keyboard");
+});
+$("consentBox").addEventListener("change", (e) => { $("startBtn").disabled = !e.target.checked; });
+$("sens").addEventListener("input", (e) => { $("sensVal").textContent = Number(e.target.value).toFixed(2); });
+
+function onShortBlink(now) {
+  // Double blink within 350 ms = previous; otherwise wait 350 ms, then next.
+  if (now - lastShortBlinkAt <= 350) {
+    if (pendingSingleTimer) { clearTimeout(pendingSingleTimer); pendingSingleTimer = null; }
+    lastShortBlinkAt = 0;
+    prevSlide("double blink");
+    return;
+  }
+  lastShortBlinkAt = now;
+  pendingSingleTimer = setTimeout(() => {
+    pendingSingleTimer = null;
+    lastShortBlinkAt = 0;
+    nextSlide("single blink");
+  }, 350);
+}
+
+function onBlinkEnd(durationMs, now) {
+  $("blinkDuration").textContent = Math.round(durationMs) + " ms";
+  if (durationMs < 40) return;
+  blinkCount++;
+  $("blinkCount").textContent = String(blinkCount);
+  if (durationMs >= 700 && durationMs <= 2500) {
+    presentationMode = !presentationMode;
+    $("modeStat").textContent = presentationMode ? "On" : "Off";
+    setAction(presentationMode ? "Presentation mode ON (long blink)" : "Presentation mode OFF (long blink)");
+    statusEl.textContent = presentationMode
+      ? "Presentation mode is ON. Single blink: next. Double blink: previous. Long blink: stop."
+      : "Presentation mode is OFF. Long blink to start again. Keyboard and buttons always work.";
+    return;
+  }
+  if (durationMs < 700 && presentationMode) onShortBlink(now);
+  else if (durationMs < 700) setAction("Blink seen — long blink to start presentation mode");
+}
+
+function processScore(score, now) {
+  const closedThreshold = Number($("sens").value);
+  const openThreshold = Math.max(0.08, closedThreshold - 0.15);
+  $("meter").style.width = Math.min(100, Math.round(score * 100)) + "%";
+  if (!eyesClosed && score >= closedThreshold) {
+    eyesClosed = true; closedAt = now;
+    $("blinkNow").textContent = "Yes";
+  } else if (eyesClosed && score <= openThreshold) {
+    eyesClosed = false;
+    $("blinkNow").textContent = "No";
+    onBlinkEnd(now - closedAt, now);
+  }
+}
+
+async function createLandmarker() {
+  const vision = await FilesetResolver.forVisionTasks(
+    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+  );
+  const options = (delegate) => ({
+    baseOptions: {
+      modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+      delegate
+    },
+    runningMode: "VIDEO",
+    numFaces: 1,
+    minFaceDetectionConfidence: 0.3,
+    minFacePresenceConfidence: 0.3,
+    minTrackingConfidence: 0.3,
+    outputFaceBlendshapes: true
+  });
+  try {
+    return await FaceLandmarker.createFromOptions(vision, options("CPU"));
+  } catch (e) {
+    return await FaceLandmarker.createFromOptions(vision, options("GPU"));
+  }
+}
+
+function loop() {
+  if (!running) return;
+  if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+    lastVideoTime = video.currentTime;
+    try {
+      detectCtx.drawImage(video, 0, 0, 256, 192);
+      const result = landmarker.detectForVideo(detectCanvas, performance.now());
+      fpsFrames++;
+      const fpsNow = performance.now();
+      if (fpsNow - fpsAt >= 1000) {
+        $("fpsStat").textContent = String(Math.round(fpsFrames * 1000 / (fpsNow - fpsAt)));
+        fpsFrames = 0; fpsAt = fpsNow;
+      }
+      const shapes = result.faceBlendshapes && result.faceBlendshapes[0]
+        ? result.faceBlendshapes[0].categories : null;
+      if (shapes) {
+        $("faceStat").textContent = "Yes";
+        let left = 0, right = 0;
+        for (const c of shapes) {
+          if (c.categoryName === "eyeBlinkLeft") left = c.score;
+          if (c.categoryName === "eyeBlinkRight") right = c.score;
+        }
+        processScore((left + right) / 2, performance.now());
+      } else {
+        $("faceStat").textContent = "No";
+        $("meter").style.width = "0%";
+      }
+    } catch (e) { /* keep looping; transient frame errors are harmless */ }
+  }
+  rafId = requestAnimationFrame(loop);
+}
+
+async function openCamera(deviceId) {
+  const videoConstraints = { width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 30 } };
+  if (deviceId) videoConstraints.deviceId = { exact: deviceId };
+  else videoConstraints.facingMode = "user";
+  return navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
+}
+
+async function refreshCameraList(currentDeviceId) {
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  const cameras = devices.filter((d) => d.kind === "videoinput");
+  const select = $("cameraSelect");
+  select.innerHTML = "";
+  cameras.forEach((camera, i) => {
+    const option = document.createElement("option");
+    option.value = camera.deviceId;
+    option.textContent = camera.label || ("Camera " + (i + 1));
+    select.appendChild(option);
+  });
+  if (currentDeviceId) select.value = currentDeviceId;
+  return cameras;
+}
+
+$("startBtn").addEventListener("click", async () => {
+  $("startBtn").disabled = true;
+  statusEl.textContent = "Loading blink detection… first load can take a little while on slow internet.";
+  try {
+    if (!landmarker) landmarker = await createLandmarker();
+    const chosen = $("cameraSelect").value;
+    stream = await openCamera(chosen || null);
+    // Labels are only visible after permission. On Sid's laptop the built-in
+    // camera is missing and OBS Virtual Camera can be picked by mistake, so
+    // prefer DroidCam automatically when it is available.
+    const currentTrack = stream.getVideoTracks()[0];
+    const currentId = currentTrack && currentTrack.getSettings ? currentTrack.getSettings().deviceId : null;
+    const cameras = await refreshCameraList(currentId);
+    if (!chosen) {
+      const droidCam = cameras.find((c) => /droidcam/i.test(c.label || ""));
+      if (droidCam && droidCam.deviceId !== currentId) {
+        stream.getTracks().forEach((t) => t.stop());
+        stream = await openCamera(droidCam.deviceId);
+        $("cameraSelect").value = droidCam.deviceId;
+      }
+    }
+    video.srcObject = stream;
+    await video.play();
+    running = true;
+    $("stopBtn").disabled = false;
+    $("camIndicator").style.display = "inline-flex";
+    const label = stream.getVideoTracks()[0] ? stream.getVideoTracks()[0].label : "camera";
+    statusEl.textContent = "Camera is on (" + label + "). Face the camera in good light, then do a long blink (eyes closed about 1 second) to start presentation mode. Even a small blink should now count.";
+    loop();
+  } catch (e) {
+    statusEl.textContent = "Could not start: " + e.message + " — check DroidCam is running, camera permission is allowed, and internet is on for the first load, then try again.";
+    $("startBtn").disabled = !$("consentBox").checked;
+  }
+});
+
+$("cameraSelect").addEventListener("change", async (e) => {
+  if (!running) return;
+  try {
+    const newStream = await openCamera(e.target.value || null);
+    if (stream) stream.getTracks().forEach((t) => t.stop());
+    stream = newStream;
+    video.srcObject = stream;
+    await video.play();
+    statusEl.textContent = "Camera switched to " + stream.getVideoTracks()[0].label + ".";
+  } catch (err) {
+    statusEl.textContent = "Could not switch camera: " + err.message;
+  }
+});
+
+$("stopBtn").addEventListener("click", () => {
+  running = false;
+  if (rafId) cancelAnimationFrame(rafId);
+  if (stream) stream.getTracks().forEach((t) => t.stop());
+  stream = null;
+  video.srcObject = null;
+  $("stopBtn").disabled = true;
+  $("startBtn").disabled = !$("consentBox").checked;
+  $("camIndicator").style.display = "none";
+  $("faceStat").textContent = "No";
+  $("blinkNow").textContent = "No";
+  $("meter").style.width = "0%";
+  statusEl.textContent = "Camera stopped and released. Keyboard and buttons still work.";
+});
+
+showSlide();
+</script>
+</body>
+</html>
