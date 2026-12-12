@@ -37,15 +37,18 @@
   .consent label { display: flex; gap: 9px; align-items: flex-start; margin-top: 9px; cursor: pointer; }
   .consent input { margin-top: 3px; width: 17px; height: 17px; }
   #lastAction { font-weight: 700; color: #ffd60a; }
+  #toast { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; font-size: clamp(42px, 11vw, 84px); font-weight: 900; color: #fff; background: rgba(59,68,200,.55); z-index: 50; pointer-events: none; text-align: center; }
+  body.blinkFlash { outline: 8px solid #ffd60a; outline-offset: -8px; }
 </style>
 </head>
 <body>
 <header>
   <h1>Blink Clicker</h1>
-  <span class="badge">Online test v3 — fast</span>
+  <span class="badge">Online test v4 — phone</span>
   <span id="camIndicator"><span id="camDot"></span> Camera ON</span>
 </header>
 
+<div id="toast"></div>
 <main>
   <section class="card">
     <div id="slideBox">
@@ -80,8 +83,8 @@
     <label>Eye-closed score</label>
     <div id="meterWrap"><div id="meter"></div></div>
 
-    <label>Blink sensitivity: <b id="sensVal">0.30</b> (lower = easier to trigger)</label>
-    <input type="range" id="sens" min="0.15" max="0.70" step="0.01" value="0.30">
+    <label>Blink sensitivity: <b id="sensVal">0.25</b> (lower = easier to trigger)</label>
+    <input type="range" id="sens" min="0.15" max="0.70" step="0.01" value="0.25">
 
     <div class="stat"><span>Face found</span><b id="faceStat">No</b></div>
     <div class="stat"><span>Blinking now</span><b id="blinkNow">No</b></div>
@@ -111,7 +114,7 @@ let stream = null, landmarker = null, running = false, rafId = null, lastVideoTi
 let eyesClosed = false, closedAt = 0, blinkCount = 0;
 let pendingSingleTimer = null, lastShortBlinkAt = 0;
 const detectCanvas = document.createElement("canvas");
-detectCanvas.width = 256; detectCanvas.height = 192;
+detectCanvas.width = 320; detectCanvas.height = 240;
 const detectCtx = detectCanvas.getContext("2d", { willReadFrequently: true });
 let fpsFrames = 0, fpsAt = performance.now();
 
@@ -121,13 +124,22 @@ function showSlide() {
   $("slideCount").textContent = "Slide " + (slide + 1) + " / " + slides.length;
 }
 function setAction(text) { $("lastAction").textContent = text; }
+let toastTimer = null;
+function bigFeedback(text) {
+  const toast = $("toast");
+  toast.textContent = text;
+  toast.style.display = "flex";
+  if (navigator.vibrate) navigator.vibrate(120);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toast.style.display = "none"; }, 900);
+}
 function nextSlide(source) {
   if (slide < slides.length - 1) slide++;
-  showSlide(); setAction("Next slide (" + source + ")");
+  showSlide(); setAction("Next slide (" + source + ")"); bigFeedback("NEXT \u25B6 Slide " + (slide + 1));
 }
 function prevSlide(source) {
   if (slide > 0) slide--;
-  showSlide(); setAction("Previous slide (" + source + ")");
+  showSlide(); setAction("Previous slide (" + source + ")"); bigFeedback("\u25C0 PREVIOUS Slide " + (slide + 1));
 }
 $("nextBtn").addEventListener("click", () => nextSlide("button"));
 $("prevBtn").addEventListener("click", () => prevSlide("button"));
@@ -159,10 +171,12 @@ function onBlinkEnd(durationMs, now) {
   if (durationMs < 40) return;
   blinkCount++;
   $("blinkCount").textContent = String(blinkCount);
+  document.body.classList.add("blinkFlash");
+  setTimeout(() => document.body.classList.remove("blinkFlash"), 180);
   if (durationMs >= 700 && durationMs <= 2500) {
     presentationMode = !presentationMode;
     $("modeStat").textContent = presentationMode ? "On" : "Off";
-    setAction(presentationMode ? "Presentation mode ON (long blink)" : "Presentation mode OFF (long blink)");
+    setAction(presentationMode ? "Presentation mode ON (long blink)" : "Presentation mode OFF (long blink)"); bigFeedback(presentationMode ? "START" : "STOP");
     statusEl.textContent = presentationMode
       ? "Presentation mode is ON. Single blink: next. Double blink: previous. Long blink: stop."
       : "Presentation mode is OFF. Long blink to start again. Keyboard and buttons always work.";
@@ -203,9 +217,9 @@ async function createLandmarker() {
     outputFaceBlendshapes: true
   });
   try {
-    return await FaceLandmarker.createFromOptions(vision, options("CPU"));
-  } catch (e) {
     return await FaceLandmarker.createFromOptions(vision, options("GPU"));
+  } catch (e) {
+    return await FaceLandmarker.createFromOptions(vision, options("CPU"));
   }
 }
 
@@ -214,7 +228,7 @@ function loop() {
   if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
     lastVideoTime = video.currentTime;
     try {
-      detectCtx.drawImage(video, 0, 0, 256, 192);
+      detectCtx.drawImage(video, 0, 0, 320, 240);
       const result = landmarker.detectForVideo(detectCanvas, performance.now());
       fpsFrames++;
       const fpsNow = performance.now();
@@ -242,7 +256,7 @@ function loop() {
 }
 
 async function openCamera(deviceId) {
-  const videoConstraints = { width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 30 } };
+  const videoConstraints = { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } };
   if (deviceId) videoConstraints.deviceId = { exact: deviceId };
   else videoConstraints.facingMode = "user";
   return navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
