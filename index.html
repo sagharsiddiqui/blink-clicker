@@ -44,7 +44,7 @@
 <body>
 <header>
   <h1>Blink Clicker</h1>
-  <span class="badge">Online test v6 — double blink fix</span>
+  <span class="badge">Online test v7 — proper blink gap</span>
   <span id="camIndicator"><span id="camDot"></span> Camera ON</span>
 </header>
 
@@ -151,18 +151,21 @@ $("consentBox").addEventListener("change", (e) => { $("startBtn").disabled = !e.
 $("sens").addEventListener("input", (e) => { $("sensVal").textContent = Number(e.target.value).toFixed(2); });
 
 function onShortBlink(now) {
-  if (now - lastShortBlinkAt <= 500) {
-    lastShortBlinkAt = 0;
-    prevSlide("double blink"); prevSlide("double blink");
+  if (pendingSingleTimer) {
+    clearTimeout(pendingSingleTimer); pendingSingleTimer = null;
+    prevSlide("double blink");
     return;
   }
-  lastShortBlinkAt = now;
-  nextSlide("blink");
+  setAction("Blink seen — waiting for second blink…");
+  pendingSingleTimer = setTimeout(() => {
+    pendingSingleTimer = null;
+    nextSlide("single blink");
+  }, 750);
 }
 
 function onBlinkEnd(durationMs, now) {
   $("blinkDuration").textContent = Math.round(durationMs) + " ms";
-  if (durationMs >= 700 && durationMs <= 2500) {
+  if (durationMs >= 1000 && durationMs <= 3000) {
     presentationMode = !presentationMode;
     $("modeStat").textContent = presentationMode ? "On" : "Off";
     setAction(presentationMode ? "Presentation mode ON (long blink)" : "Presentation mode OFF (long blink)");
@@ -205,17 +208,20 @@ function processScore(score, ear, now) {
     $("blinkCount").textContent = String(blinkCount);
     document.body.classList.add("blinkFlash");
     setTimeout(() => document.body.classList.remove("blinkFlash"), 180);
-    // Instant action on the closing edge — do not wait for reopen.
-    // Long-blink toggle is decided on reopen; if it turns out long, the
-    // slide step is undone by the toggle handler path below.
-    if (presentationMode) { onShortBlink(now); pendingLongUndo = true; }
+    // No decision yet: wait for reopen, then for a possible second blink.
   } else if (eyesClosed && (score <= openThreshold || earOpen)) {
     eyesClosed = false;
     $("blinkNow").textContent = "No";
     const duration = now - closedAt;
-    if (duration >= 700 && pendingLongUndo) { prevSlide("long blink undo"); pendingLongUndo = false; }
-    else pendingLongUndo = false;
-    onBlinkEnd(duration, now);
+    if (duration >= 1000) {
+      if (pendingSingleTimer) { clearTimeout(pendingSingleTimer); pendingSingleTimer = null; }
+      onBlinkEnd(duration, now);
+    } else if (presentationMode) {
+      onShortBlink(now);
+    } else {
+      setAction("Blink seen — long blink (1 second) to START");
+      $("blinkDuration").textContent = Math.round(duration) + " ms";
+    }
   }
 }
 let pendingLongUndo = false;
