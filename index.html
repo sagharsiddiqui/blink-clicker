@@ -44,7 +44,7 @@
 <body>
 <header>
   <h1>Blink Clicker</h1>
-  <span class="badge">Online test v5 — instant blink</span>
+  <span class="badge">Online test v6 — double blink fix</span>
   <span id="camIndicator"><span id="camDot"></span> Camera ON</span>
 </header>
 
@@ -194,9 +194,9 @@ function processScore(score, ear, now) {
   }
   const slider = Number($("sens").value);
   const closedThreshold = Math.min(slider, (baselineScore || 0.1) + 0.18);
-  const openThreshold = Math.max(0.05, closedThreshold - 0.12);
+  const openThreshold = Math.max(0.05, closedThreshold - 0.05);
   const earClosed = ear !== null && baselineEar && ear < baselineEar * 0.68;
-  const earOpen = ear === null || !baselineEar || ear > baselineEar * 0.82;
+  const earOpen = ear === null || !baselineEar || ear > baselineEar * 0.74;
   $("meter").style.width = Math.min(100, Math.round(score * 100)) + "%";
   if (!eyesClosed && (score >= closedThreshold || earClosed)) {
     eyesClosed = true; closedAt = now;
@@ -209,7 +209,7 @@ function processScore(score, ear, now) {
     // Long-blink toggle is decided on reopen; if it turns out long, the
     // slide step is undone by the toggle handler path below.
     if (presentationMode) { onShortBlink(now); pendingLongUndo = true; }
-  } else if (eyesClosed && score <= openThreshold && earOpen) {
+  } else if (eyesClosed && (score <= openThreshold || earOpen)) {
     eyesClosed = false;
     $("blinkNow").textContent = "No";
     const duration = now - closedAt;
