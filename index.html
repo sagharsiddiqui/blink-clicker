@@ -44,7 +44,7 @@
 <body>
 <header>
   <h1>Blink Clicker</h1>
-  <span class="badge">Online test v4 — phone</span>
+  <span class="badge">Online test v5 — instant blink</span>
   <span id="camIndicator"><span id="camDot"></span> Camera ON</span>
 </header>
 
@@ -151,54 +151,74 @@ $("consentBox").addEventListener("change", (e) => { $("startBtn").disabled = !e.
 $("sens").addEventListener("input", (e) => { $("sensVal").textContent = Number(e.target.value).toFixed(2); });
 
 function onShortBlink(now) {
-  // Double blink within 350 ms = previous; otherwise wait 350 ms, then next.
-  if (now - lastShortBlinkAt <= 350) {
-    if (pendingSingleTimer) { clearTimeout(pendingSingleTimer); pendingSingleTimer = null; }
+  if (now - lastShortBlinkAt <= 500) {
     lastShortBlinkAt = 0;
-    prevSlide("double blink");
+    prevSlide("double blink"); prevSlide("double blink");
     return;
   }
   lastShortBlinkAt = now;
-  pendingSingleTimer = setTimeout(() => {
-    pendingSingleTimer = null;
-    lastShortBlinkAt = 0;
-    nextSlide("single blink");
-  }, 350);
+  nextSlide("blink");
 }
 
 function onBlinkEnd(durationMs, now) {
   $("blinkDuration").textContent = Math.round(durationMs) + " ms";
-  if (durationMs < 40) return;
-  blinkCount++;
-  $("blinkCount").textContent = String(blinkCount);
-  document.body.classList.add("blinkFlash");
-  setTimeout(() => document.body.classList.remove("blinkFlash"), 180);
   if (durationMs >= 700 && durationMs <= 2500) {
     presentationMode = !presentationMode;
     $("modeStat").textContent = presentationMode ? "On" : "Off";
-    setAction(presentationMode ? "Presentation mode ON (long blink)" : "Presentation mode OFF (long blink)"); bigFeedback(presentationMode ? "START" : "STOP");
+    setAction(presentationMode ? "Presentation mode ON (long blink)" : "Presentation mode OFF (long blink)");
+    bigFeedback(presentationMode ? "START" : "STOP");
     statusEl.textContent = presentationMode
-      ? "Presentation mode is ON. Single blink: next. Double blink: previous. Long blink: stop."
-      : "Presentation mode is OFF. Long blink to start again. Keyboard and buttons always work.";
-    return;
+      ? "Presentation mode is ON. Every blink: next slide instantly. Double blink: previous. Long blink: stop."
+      : "Presentation mode is OFF. Long blink to start again.";
   }
-  if (durationMs < 700 && presentationMode) onShortBlink(now);
-  else if (durationMs < 700) setAction("Blink seen — long blink to start presentation mode");
 }
 
-function processScore(score, now) {
-  const closedThreshold = Number($("sens").value);
-  const openThreshold = Math.max(0.08, closedThreshold - 0.15);
+let baselineScore = null, baselineEar = null, calibSamples = [], calibEar = [], calibUntil = 0;
+function earOf(lm, idx) {
+  const d = (a, b) => Math.hypot(lm[a].x - lm[b].x, lm[a].y - lm[b].y);
+  return (d(idx[1], idx[5]) + d(idx[2], idx[4])) / (2 * d(idx[0], idx[3]) + 1e-6);
+}
+function processScore(score, ear, now) {
+  // 3-second eyes-open calibration sets personal baselines.
+  if (calibUntil && now < calibUntil) {
+    calibSamples.push(score); if (ear) calibEar.push(ear);
+    statusEl.textContent = "Calibrating… keep eyes open and look at camera (" + Math.max(0, Math.ceil((calibUntil - now) / 1000)) + "s)";
+    return;
+  }
+  if (calibUntil && baselineScore === null) {
+    const sorted = [...calibSamples].sort((a, b) => a - b);
+    baselineScore = sorted.length ? sorted[Math.floor(sorted.length * 0.8)] : 0.1;
+    const es = [...calibEar].sort((a, b) => a - b);
+    baselineEar = es.length ? es[Math.floor(es.length * 0.8)] : 0.3;
+    statusEl.textContent = "Calibrated. Long blink (about 1 second) to START, then every small blink goes NEXT instantly.";
+  }
+  const slider = Number($("sens").value);
+  const closedThreshold = Math.min(slider, (baselineScore || 0.1) + 0.18);
+  const openThreshold = Math.max(0.05, closedThreshold - 0.12);
+  const earClosed = ear !== null && baselineEar && ear < baselineEar * 0.68;
+  const earOpen = ear === null || !baselineEar || ear > baselineEar * 0.82;
   $("meter").style.width = Math.min(100, Math.round(score * 100)) + "%";
-  if (!eyesClosed && score >= closedThreshold) {
+  if (!eyesClosed && (score >= closedThreshold || earClosed)) {
     eyesClosed = true; closedAt = now;
     $("blinkNow").textContent = "Yes";
-  } else if (eyesClosed && score <= openThreshold) {
+    blinkCount++;
+    $("blinkCount").textContent = String(blinkCount);
+    document.body.classList.add("blinkFlash");
+    setTimeout(() => document.body.classList.remove("blinkFlash"), 180);
+    // Instant action on the closing edge — do not wait for reopen.
+    // Long-blink toggle is decided on reopen; if it turns out long, the
+    // slide step is undone by the toggle handler path below.
+    if (presentationMode) { onShortBlink(now); pendingLongUndo = true; }
+  } else if (eyesClosed && score <= openThreshold && earOpen) {
     eyesClosed = false;
     $("blinkNow").textContent = "No";
-    onBlinkEnd(now - closedAt, now);
+    const duration = now - closedAt;
+    if (duration >= 700 && pendingLongUndo) { prevSlide("long blink undo"); pendingLongUndo = false; }
+    else pendingLongUndo = false;
+    onBlinkEnd(duration, now);
   }
 }
+let pendingLongUndo = false;
 
 async function createLandmarker() {
   const vision = await FilesetResolver.forVisionTasks(
@@ -225,34 +245,44 @@ async function createLandmarker() {
 
 function loop() {
   if (!running) return;
-  if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
-    lastVideoTime = video.currentTime;
+  const step = () => {
+    if (!running) return;
     try {
-      detectCtx.drawImage(video, 0, 0, 320, 240);
-      const result = landmarker.detectForVideo(detectCanvas, performance.now());
+      const result = landmarker.detectForVideo(video, performance.now());
+      const shapes = result.faceBlendshapes && result.faceBlendshapes[0]
+        ? result.faceBlendshapes[0].categories : null;
+      const lm = result.faceLandmarks && result.faceLandmarks[0] ? result.faceLandmarks[0] : null;
+      if (shapes || lm) {
+        $("faceStat").textContent = "Yes";
+        let left = 0, right = 0;
+        if (shapes) for (const c of shapes) {
+          if (c.categoryName === "eyeBlinkLeft") left = c.score;
+          if (c.categoryName === "eyeBlinkRight") right = c.score;
+        }
+        let ear = null;
+        if (lm && lm.length > 380) {
+          ear = (earOf(lm, [33,160,158,133,153,144]) + earOf(lm, [362,385,387,263,373,380])) / 2;
+        }
+        processScore(Math.max(left, right), ear, performance.now());
+      } else {
+        $("faceStat").textContent = "No";
+        $("meter").style.width = "0%";
+      }
       fpsFrames++;
       const fpsNow = performance.now();
       if (fpsNow - fpsAt >= 1000) {
         $("fpsStat").textContent = String(Math.round(fpsFrames * 1000 / (fpsNow - fpsAt)));
         fpsFrames = 0; fpsAt = fpsNow;
       }
-      const shapes = result.faceBlendshapes && result.faceBlendshapes[0]
-        ? result.faceBlendshapes[0].categories : null;
-      if (shapes) {
-        $("faceStat").textContent = "Yes";
-        let left = 0, right = 0;
-        for (const c of shapes) {
-          if (c.categoryName === "eyeBlinkLeft") left = c.score;
-          if (c.categoryName === "eyeBlinkRight") right = c.score;
-        }
-        processScore((left + right) / 2, performance.now());
-      } else {
-        $("faceStat").textContent = "No";
-        $("meter").style.width = "0%";
-      }
-    } catch (e) { /* keep looping; transient frame errors are harmless */ }
-  }
-  rafId = requestAnimationFrame(loop);
+    } catch (e) { /* transient frame error */ }
+    schedule();
+  };
+  const schedule = () => {
+    if (!running) return;
+    if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(step);
+    else rafId = requestAnimationFrame(step);
+  };
+  schedule();
 }
 
 async function openCamera(deviceId) {
@@ -301,6 +331,7 @@ $("startBtn").addEventListener("click", async () => {
     video.srcObject = stream;
     await video.play();
     running = true;
+    baselineScore = null; baselineEar = null; calibSamples = []; calibEar = []; calibUntil = performance.now() + 3000;
     $("stopBtn").disabled = false;
     $("camIndicator").style.display = "inline-flex";
     const label = stream.getVideoTracks()[0] ? stream.getVideoTracks()[0].label : "camera";
