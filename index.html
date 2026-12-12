@@ -44,7 +44,7 @@
 <body>
 <header>
   <h1>Blink Clicker</h1>
-  <span class="badge">Online test v12 — sensitive EAR</span>
+  <span class="badge">Online test v13 — self-calibrating</span>
   <span id="camIndicator"><span id="camDot"></span> Camera ON</span>
 </header>
 
@@ -83,15 +83,15 @@
     <label>Eye-closed score</label>
     <div id="meterWrap"><div id="meter"></div></div>
 
-    <label>Blink sensitivity: <b id="sensVal">0.25</b> (lower = easier to trigger)</label>
-    <input type="range" id="sens" min="0.15" max="0.70" step="0.01" value="0.25">
+    <label>Blink sensitivity: <b id="sensVal">0.20</b> (lower = easier to trigger)</label>
+    <input type="range" id="sens" min="0.10" max="0.50" step="0.01" value="0.20">
 
     <div class="stat"><span>Face found</span><b id="faceStat">No</b></div>
     <div class="stat"><span>Blinking now</span><b id="blinkNow">No</b></div>
     <div class="stat"><span>Deliberate blink count</span><b id="blinkCount">0</b></div>
     <div class="stat"><span>Last blink duration</span><b id="blinkDuration">—</b></div>
     <div class="stat"><span>Presentation mode</span><b id="modeStat">Off</b></div>
-    <div class="stat"><span>Blink score / EAR</span><b id="debugStat">—</b></div>
+    <div class="stat"><span>EAR / baseline / closed below</span><b id="debugStat">—</b></div>
     <div class="stat"><span>Detection FPS</span><b id="fpsStat">—</b></div>
     <div class="stat"><span>Last action</span><b id="lastAction">—</b></div>
   </aside>
@@ -177,59 +177,83 @@ function onBlinkEnd(durationMs, now) {
   }
 }
 
-let baselineScore = null, baselineEar = null, calibSamples = [], calibEar = [], calibUntil = 0;
-let smoothIndex = 0, peakIndex = 0, lastBlinkEndAt = 0;
-function earOf(lm, idx) {
-  const d = (a, b) => Math.hypot(lm[a].x - lm[b].x, lm[a].y - lm[b].y);
-  return (d(idx[1], idx[5]) + d(idx[2], idx[4])) / (2 * d(idx[0], idx[3]) + 1e-6);
+let baselineEar = null, calibEar = [], calibSkipped = 0;
+let smoothIndex = 0, peakIndex = 0, lastBlinkEndAt = 0, lastFaceAt = 0, loopErrorShown = false;
+const CALIB_SAMPLES_NEEDED = 15;
+
+function finishBlink(now) {
+  eyesClosed = false; lastBlinkEndAt = now;
+  $("blinkNow").textContent = "No";
+  const duration = now - closedAt;
+  $("blinkDuration").textContent = Math.round(duration) + " ms, peak " + peakIndex.toFixed(2);
+  if (duration >= 1000 && duration <= 3000) {
+    if (pendingSingleTimer) { clearTimeout(pendingSingleTimer); pendingSingleTimer = null; }
+    onBlinkEnd(duration, now);
+  } else if (duration < 1000 && presentationMode) {
+    onShortBlink(now);
+  } else if (duration < 1000) {
+    setAction("Blink seen — long blink (1 second) to START");
+  }
 }
+
 function processScore(score, ear, now) {
-  if (calibUntil && now < calibUntil) {
-    calibSamples.push(score); if (ear) calibEar.push(ear);
-    statusEl.textContent = "Calibrating… keep eyes open, look at camera, good front light (" + Math.max(0, Math.ceil((calibUntil - now) / 1000)) + "s)";
+  lastFaceAt = now;
+  if (baselineEar === null) {
+    // v13 fix: calibration counts only frames where a face was actually
+    // found, and skips the first few frames while camera exposure settles.
+    // v12 used a fixed 3-second timer: if the face appeared late (or not at
+    // all in that window) it fell back to a guessed baseline of 0.30, which
+    // could mark open eyes as permanently closed, so no blink ever ended.
+    if (calibSkipped < 3) { calibSkipped++; return; }
+    if (ear > 0.05 && ear < 0.60) calibEar.push(ear);
+    $("debugStat").textContent = ear.toFixed(2) + " / calibrating " + calibEar.length + "/" + CALIB_SAMPLES_NEEDED;
+    statusEl.textContent = "Calibrating… keep eyes open, look at camera, good front light (" + calibEar.length + "/" + CALIB_SAMPLES_NEEDED + ")";
+    if (calibEar.length < CALIB_SAMPLES_NEEDED) return;
+    const es = [...calibEar].sort((a, b) => a - b);
+    // 70th percentile: ignores blink frames caught during calibration
+    // without inflating the open-eye baseline.
+    baselineEar = es[Math.floor(es.length * 0.7)];
+    statusEl.textContent = "Calibrated for your eyes (baseline " + baselineEar.toFixed(2) + "). Long blink (1 second) to START. One blink NEXT, two blinks PREVIOUS.";
     return;
   }
-  if (calibUntil && baselineScore === null) {
-    const sorted = [...calibSamples].sort((a, b) => a - b);
-    baselineScore = sorted.length ? sorted[Math.floor(sorted.length * 0.8)] : 0.1;
-    const es = [...calibEar].sort((a, b) => a - b);
-    baselineEar = es.length ? es[Math.floor(es.length * 0.8)] : 0.3;
-    statusEl.textContent = "Calibrated for your eyes. Long blink (1 second) to START. One blink NEXT, two blinks PREVIOUS.";
-  }
-  // Fusion: blendshape score + EAR closure, whichever is stronger.
-  const scoreIndex = Math.max(0, Math.min(1, (score - (baselineScore || 0)) / 0.45));
-  const earIndex = (ear !== null && baselineEar)
-    ? Math.max(0, Math.min(1, (baselineEar - ear) / (baselineEar * 0.38))) : 0;
-  const rawIndex = earIndex;
+
+  const slider = Number($("sens").value);
+  // Closed = EAR has dropped this fraction below the open-eye baseline.
+  // Default slider 0.20 -> 12% drop, small enough for the tiny landmark
+  // model, whose eye points move less than the full model did.
+  const dropNeeded = 0.04 + slider * 0.40;
+  const closedBelow = baselineEar * (1 - dropNeeded);
+  const openAbove = baselineEar * (1 - dropNeeded * 0.45);
+  const rawIndex = Math.max(0, Math.min(1, (baselineEar - ear) / (baselineEar * dropNeeded)));
   smoothIndex = smoothIndex * 0.35 + rawIndex * 0.65;
   const index = Math.max(rawIndex, smoothIndex);
   $("meter").style.width = Math.min(100, Math.round(index * 100)) + "%";
-  $("debugStat").textContent = score.toFixed(2) + " / " + (ear ? ear.toFixed(2) : "—");
-  const slider = Number($("sens").value);
-  const closedThreshold = Math.min(0.45, Math.max(0.22, slider + 0.10));
-  const openThreshold = closedThreshold - 0.22;
-  if (!eyesClosed && index >= closedThreshold && now - lastBlinkEndAt > 220) {
-    eyesClosed = true; closedAt = now; peakIndex = index;
-    $("blinkNow").textContent = "Yes";
-    blinkCount++;
-    $("blinkCount").textContent = String(blinkCount);
-    document.body.classList.add("blinkFlash");
-    setTimeout(() => document.body.classList.remove("blinkFlash"), 180);
-  } else if (eyesClosed) {
+  $("debugStat").textContent = ear.toFixed(2) + " / " + baselineEar.toFixed(2) + " / " + closedBelow.toFixed(2);
+
+  if (!eyesClosed) {
+    // Slowly track the open-eye baseline so lighting or distance changes
+    // can never leave the detector stuck thinking the eyes are closed.
+    if (ear > openAbove) baselineEar = baselineEar * 0.97 + ear * 0.03;
+    if (ear <= closedBelow && now - lastBlinkEndAt > 220) {
+      eyesClosed = true; closedAt = now; peakIndex = index;
+      $("blinkNow").textContent = "Yes";
+      blinkCount++;
+      $("blinkCount").textContent = String(blinkCount);
+      document.body.classList.add("blinkFlash");
+      setTimeout(() => document.body.classList.remove("blinkFlash"), 180);
+    }
+  } else {
     peakIndex = Math.max(peakIndex, index);
-    if (index <= openThreshold) {
-      eyesClosed = false; lastBlinkEndAt = now;
+    if (ear >= openAbove) {
+      finishBlink(now);
+    } else if (now - closedAt > 3500) {
+      // Watchdog: a real blink is never this long. The baseline must be
+      // wrong for the current light/distance, so re-baseline to what the
+      // camera sees now instead of staying stuck closed forever.
+      baselineEar = ear;
+      eyesClosed = false; lastBlinkEndAt = now; smoothIndex = 0;
       $("blinkNow").textContent = "No";
-      const duration = now - closedAt;
-      $("blinkDuration").textContent = Math.round(duration) + " ms, peak " + peakIndex.toFixed(2);
-      if (duration >= 1000 && duration <= 3000) {
-        if (pendingSingleTimer) { clearTimeout(pendingSingleTimer); pendingSingleTimer = null; }
-        onBlinkEnd(duration, now);
-      } else if (duration < 1000 && presentationMode) {
-        onShortBlink(now);
-      } else if (duration < 1000) {
-        setAction("Blink seen — long blink (1 second) to START");
-      }
+      statusEl.textContent = "Re-calibrated automatically. Long blink (1 second) to START, one blink NEXT, two blinks PREVIOUS.";
     }
   }
 }
@@ -261,6 +285,9 @@ function loop() {
       } else {
         $("faceStat").textContent = "No";
         $("meter").style.width = "0%";
+        // If the face vanishes mid-blink (tiny detector can drop a closed-eye
+        // face), end the blink instead of leaving it open forever.
+        if (eyesClosed && performance.now() - closedAt > 400) finishBlink(performance.now());
       }
       fpsFrames++;
       const fpsNow = performance.now();
@@ -268,7 +295,12 @@ function loop() {
         $("fpsStat").textContent = String(Math.round(fpsFrames * 1000 / (fpsNow - fpsAt)));
         fpsFrames = 0; fpsAt = fpsNow;
       }
-    } catch (e) { /* transient */ }
+    } catch (e) {
+      if (!loopErrorShown) {
+        loopErrorShown = true;
+        statusEl.textContent = "Detection error: " + e.message + " — reload the page; if it repeats, send a screenshot of this message.";
+      }
+    }
     schedule();
   };
   const schedule = () => {
@@ -325,7 +357,7 @@ $("startBtn").addEventListener("click", async () => {
     video.srcObject = stream;
     await video.play();
     running = true;
-    baselineScore = null; baselineEar = null; calibSamples = []; calibEar = []; calibUntil = performance.now() + 3000;
+    baselineEar = null; calibEar = []; calibSkipped = 0; eyesClosed = false; smoothIndex = 0; loopErrorShown = false;
     $("stopBtn").disabled = false;
     $("camIndicator").style.display = "inline-flex";
     const label = stream.getVideoTracks()[0] ? stream.getVideoTracks()[0].label : "camera";
