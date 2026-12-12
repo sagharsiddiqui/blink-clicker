@@ -44,7 +44,7 @@
 <body>
 <header>
   <h1>Blink Clicker</h1>
-  <span class="badge">Online test v10 — CPU delegate</span>
+  <span class="badge">Online test v11 — light model</span>
   <span id="camIndicator"><span id="camDot"></span> Camera ON</span>
 </header>
 
@@ -98,7 +98,7 @@
 </main>
 
 <script type="module">
-import { FaceLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+import * as faceapi from "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/dist/face-api.esm.js";
 
 const slides = [
   ["Blink Clicker", "Control slides with your eyes. Single blink: next slide. Double blink: previous slide. Long blink (about 1 second): start or stop presentation mode."],
@@ -235,52 +235,29 @@ function processScore(score, ear, now) {
 }
 
 async function createLandmarker() {
-  const vision = await FilesetResolver.forVisionTasks(
-    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
-  );
-  const options = (delegate) => ({
-    baseOptions: {
-      modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
-      delegate
-    },
-    runningMode: "VIDEO",
-    numFaces: 1,
-    minFaceDetectionConfidence: 0.3,
-    minFacePresenceConfidence: 0.3,
-    minTrackingConfidence: 0.3,
-    outputFaceBlendshapes: false
-  });
-  try {
-    return await FaceLandmarker.createFromOptions(vision, options("CPU"));
-  } catch (e) {
-    return await FaceLandmarker.createFromOptions(vision, options("GPU"));
-  }
+  const modelUrl = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/model/";
+  await faceapi.nets.tinyFaceDetector.loadFromUri(modelUrl);
+  await faceapi.nets.faceLandmark68TinyNet.loadFromUri(modelUrl);
+  return true;
 }
 
 function loop() {
   if (!running) return;
-  const step = () => {
+  const step = async () => {
     if (!running) return;
     try {
-      const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
-      const side = Math.min(vw, vh);
-      detectCtx.drawImage(video, (vw - side) / 2, (vh - side) / 2, side, side, 0, 0, 192, 192);
-      const result = landmarker.detectForVideo(detectCanvas, performance.now());
-      const shapes = result.faceBlendshapes && result.faceBlendshapes[0]
-        ? result.faceBlendshapes[0].categories : null;
-      const lm = result.faceLandmarks && result.faceLandmarks[0] ? result.faceLandmarks[0] : null;
-      if (shapes || lm) {
+      const det = await faceapi
+        .detectSingleFace(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.4 }))
+        .withFaceLandmarks(true);
+      if (det) {
         $("faceStat").textContent = "Yes";
-        let left = 0, right = 0;
-        if (shapes) for (const c of shapes) {
-          if (c.categoryName === "eyeBlinkLeft") left = c.score;
-          if (c.categoryName === "eyeBlinkRight") right = c.score;
-        }
-        let ear = null;
-        if (lm && lm.length > 380) {
-          ear = (earOf(lm, [33,160,158,133,153,144]) + earOf(lm, [362,385,387,263,373,380])) / 2;
-        }
-        processScore(Math.max(left, right), ear, performance.now());
+        const pts = det.landmarks.positions;
+        const earPts = (idx) => {
+          const d = (a, b) => Math.hypot(pts[a].x - pts[b].x, pts[a].y - pts[b].y);
+          return (d(idx[1], idx[5]) + d(idx[2], idx[4])) / (2 * d(idx[0], idx[3]) + 1e-6);
+        };
+        const ear = (earPts([36,37,38,39,40,41]) + earPts([42,43,44,45,46,47])) / 2;
+        processScore(0, ear, performance.now());
       } else {
         $("faceStat").textContent = "No";
         $("meter").style.width = "0%";
@@ -291,7 +268,7 @@ function loop() {
         $("fpsStat").textContent = String(Math.round(fpsFrames * 1000 / (fpsNow - fpsAt)));
         fpsFrames = 0; fpsAt = fpsNow;
       }
-    } catch (e) { /* transient frame error */ }
+    } catch (e) { /* transient */ }
     schedule();
   };
   const schedule = () => {
